@@ -1,0 +1,13 @@
+# resnet34 from torchvision (trained from scratch) with a Dropout + Linear classifier head.
+# Hyperparameters as in the notebook: SGD + ReduceLROnPlateau on validation loss.
+model: resnet34
+epochs: 50
+batch_size: 256
+lr: 0.01
+momentum: 0.9
+weight_decay: 0.01
+dropout: 0.3
+use_scheduler: true
+scheduler_factor: 0.03
+scheduler_patience: 2
+cifar_stem: false   # set true (or pass --cifar-stem) for a 32x32-friendly stem

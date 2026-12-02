@@ -1,0 +1,12 @@
+# Fully Connected network (4 x 1024 hidden units, LeakyReLU, dropout)
+# Notebook: momentum 0.99, no weight decay, no LR scheduler.
+# Note: the notebook's CIFAR-10 FCN run used lr=0.1 and diverged to NaN; lr=0.01 is used here
+# (as stated in the notebook's Hyperparameters section and its CIFAR-100 run).
+model: fcn
+epochs: 50
+batch_size: 256
+lr: 0.01
+momentum: 0.99
+weight_decay: 0.0
+dropout: 0.3
+use_scheduler: false

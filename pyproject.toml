@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cifar-bench"
+version = "0.1.0"
+description = "Comparing Fully Connected, ResNet34 and DenseNet121 on CIFAR-10 / CIFAR-100 (Group 7, ML Final Project)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = [
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "numpy",
+    "pandas",
+    "matplotlib",
+    "pyyaml",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "jupyter"]
+
+[project.scripts]
+cifar-train = "cifar_bench.train:main"
+cifar-compare = "cifar_bench.compare:main"
+cifar-samples = "cifar_bench.samples:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

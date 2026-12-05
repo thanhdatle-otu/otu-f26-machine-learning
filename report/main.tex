@@ -1,0 +1,698 @@
+%% Group 7 -- Machine Learning Final Project report (DRAFT)
+%% ACM SIG Conference format (acmart, sigconf). Build with:  latexmk -pdf main.tex
+%% All numbers come from report/generated/*.tex, produced by report/scripts/make_figures.py
+\documentclass[sigconf,nonacm]{acmart}
+
+\usepackage{multirow}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc}
+
+\input{generated/numbers.tex}
+\input{generated/stem_numbers.tex}
+% Primitive (expandable) input, needed to read table rows inside a tabular
+\makeatletter\newcommand{\inputrows}[1]{\@@input #1 }\makeatother
+
+% Draft helpers: remove before submission
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO:} #1\textbf{]}}}
+
+\settopmatter{printacmref=false}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\pagestyle{plain}
+
+\begin{document}
+% Reference numbering follows the proposal's "Papers to be reviewed" list (proposal v1, Oct 19, 2026).
+\nocite{geron2026hands,krizhevsky2009cifar,recht2018cifar,he2016deep,he2016identity,
+  srivastava2014dropout,paszke2019pytorch,pleiss2017memory,urban2017deep,bouthillier2021accounting}
+
+\title{Comparing Fully Connected, Residual and Dense Networks for Image Classification}
+\subtitle{Machine Learning Final Project, Group 7 (Draft)}
+
+\author{Thanh Dat Le}
+\affiliation{%
+  \institution{Ontario Tech University}
+  \department{Faculty of Business and IT}
+  \city{Oshawa}
+  \state{Ontario}
+  \country{Canada}}
+
+\author{Kpodji Emmanuel Kwasi}
+\affiliation{%
+  \institution{Ontario Tech University}
+  \department{Faculty of Business and IT}
+  \city{Oshawa}
+  \state{Ontario}
+  \country{Canada}}
+
+\author{Naod Zekele}
+\affiliation{%
+  \institution{Ontario Tech University}
+  \department{Faculty of Business and IT}
+  \city{Oshawa}
+  \state{Ontario}
+  \country{Canada}}
+
+\renewcommand{\shortauthors}{Group 7}
+
+\begin{abstract}
+Choosing a network architecture for image classification is usually guided by results reported on
+large benchmarks with heavily tuned training recipes, which makes it hard to see how much of a
+model's advantage comes from the architecture itself. We train three architectures from scratch under
+one shared protocol: a four-layer fully connected network (FCN), ResNet34 and DenseNet121. We
+evaluate them on CIFAR-10 and CIFAR-100 and measure test accuracy, learning dynamics,
+generalization gap, parameter count and training time. DenseNet121 is the most accurate model on both
+datasets (\TenDenseTestAcc\% and \HundredDenseTestAcc\% test accuracy). It beats ResNet34
+(\TenResTestAcc\% and \HundredResTestAcc\%) with roughly one third of the parameters, at the cost of
+about 1.6$\times$ longer training per epoch. The FCN reaches only \TenFcnTestAcc\% and
+\HundredFcnTestAcc\%, confirming that discarding the spatial structure of images costs far more than
+any difference between modern convolutional designs. We also show how an evaluation protocol that
+selects models on the test set inflates results. All code, configurations and figure scripts are
+available at \url{https://github.com/thanhdatle-otu/otu-f26-machine-learning}.
+\end{abstract}
+
+\begin{CCSXML}
+<ccs2012>
+<concept>
+<concept_id>10010147.10010178.10010224.10010245.10010251</concept_id>
+<concept_desc>Computing methodologies~Object recognition</concept_desc>
+<concept_significance>500</concept_significance>
+</concept>
+<concept>
+<concept_id>10010147.10010257.10010293.10010294</concept_id>
+<concept_desc>Computing methodologies~Neural networks</concept_desc>
+<concept_significance>500</concept_significance>
+</concept>
+</ccs2012>
+\end{CCSXML}
+\ccsdesc[500]{Computing methodologies~Object recognition}
+\ccsdesc[500]{Computing methodologies~Neural networks}
+
+\keywords{image classification, convolutional neural networks, residual networks, densely connected
+networks, multilayer perceptron, CIFAR-10, CIFAR-100, benchmarking}
+
+\maketitle
+
+%% ====================================================================================
+\section{Introduction}
+
+Deep convolutional neural networks (CNNs) have been the dominant approach to image classification for
+more than a decade \cite{geron2026hands}. Successive designs have pushed accuracy forward by changing
+how information moves through the network rather than only by making networks larger. Two influential
+examples are the identity shortcuts of residual networks \cite{he2016deep,he2016identity} and the dense
+concatenation of densely connected networks (DenseNets) \cite{pleiss2017memory}.
+Practitioners choosing between these families usually rely on numbers reported in the original papers.
+Those numbers come from different training schedules, augmentation pipelines, input stems and amounts
+of tuning, so the difference between two published results mixes the effect of the architecture with
+the effect of the recipe.
+
+This project asks a simpler and more controlled question: \emph{if we fix the data pipeline, the
+optimizer and the training budget, how do a plain fully connected network, a residual network and a
+densely connected network compare?} We study three architectures that sit at clearly different points
+of the design space:
+\begin{itemize}
+  \item a \textbf{fully connected network (FCN)} with four hidden layers, which treats an image as an
+        unordered vector of pixel intensities;
+  \item \textbf{ResNet34} \cite{he2016deep}, whose residual blocks add an identity shortcut around
+        every pair of convolutions; and
+  \item \textbf{DenseNet121} \cite{pleiss2017memory}, whose layers receive the concatenated feature
+        maps of all earlier layers in the same block.
+\end{itemize}
+We train all three from random initialization on CIFAR-10 and CIFAR-100 \cite{krizhevsky2009cifar},
+two datasets with identical images but a ten-fold difference in the number of classes. This makes it
+possible to see how each model copes when the task becomes more fine-grained.
+
+We organize the study around three research questions:
+\begin{description}
+  \item[RQ1 (Accuracy).] How large is the accuracy gap between the FCN and the two CNNs, and between
+        ResNet34 and DenseNet121, when the training protocol is held fixed?
+  \item[RQ2 (Learning).] How do the models differ in convergence speed, in their reaction to
+        learning-rate reductions and in the gap between training and validation performance?
+  \item[RQ3 (Cost).] What do the accuracy gains cost in parameters and training time, and which model
+        gives the best trade-off?
+\end{description}
+
+\paragraph{Contributions.} (i) We provide a controlled comparison of the three architecture families on
+both datasets, with per-epoch learning curves, per-class accuracy and a cost analysis
+(Sections~\ref{sec:setup} and \ref{sec:results}). (ii) We interpret the results in light of ten
+related works on CNN design, regularization, fully connected baselines and evaluation practice
+(Sections~\ref{sec:related} and \ref{sec:discussion}). (iii) We document methodological problems we
+found in our own earlier exploratory notebook, chiefly model selection on the test set and an unstable
+FCN learning rate, and show how we corrected them (Section~\ref{sec:repro}). (iv) We release a small,
+tested PyTorch \cite{paszke2019pytorch} code base that reproduces every number and figure in this
+report, available at \url{https://github.com/thanhdatle-otu/otu-f26-machine-learning}.
+
+%% ====================================================================================
+\section{Background}
+\label{sec:background}
+
+\subsection{Fully connected networks}
+A fully connected network computes $h^{(\ell)} = \sigma(W^{(\ell)} h^{(\ell-1)} + b^{(\ell)})$ for
+every layer, where every unit is connected to every unit of the previous layer. Such networks are very
+flexible, but flexibility alone says nothing about how many units are needed, or whether gradient
+descent can find good weights from a limited sample. For
+an image, flattening the $3\times32\times32$ input to a 3{,}072-dimensional vector removes all notion of
+locality: a pixel and its neighbour are no more related, from the network's point of view, than two
+pixels at opposite corners. Any translation of an object therefore produces an input the network must
+learn to handle separately. The first layer alone needs $3072\times1024\approx3.1$M weights in our
+configuration. Deep fully connected stacks are also sensitive to initialization and step size because
+the scale of activations and gradients can drift from layer to layer, causing vanishing or exploding
+gradients \cite{geron2026hands}.
+
+\subsection{Convolutional networks}
+Convolutional layers replace the dense matrix by a small filter that is shared across all spatial
+positions \cite{geron2026hands}. Weight sharing encodes two assumptions about natural images: useful
+features are local, and the same feature can appear anywhere. These assumptions cut the number of
+parameters per layer by orders of magnitude and make the learned features approximately translation
+equivariant. Stacking convolutions with downsampling builds a hierarchy in which early layers detect
+edges and textures and later layers combine them into object parts. Géron \cite{geron2026hands}
+traces how later architectures grew deeper on this foundation, and how depth eventually made training
+itself the bottleneck, which is the problem the two CNNs in this study were designed to solve.
+
+\subsection{Residual networks}
+Simply stacking more layers eventually makes training \emph{worse}, even on the training set. He et
+al.\ \cite{he2016deep} called this the degradation problem and argued that it is an optimization
+difficulty rather than overfitting. Their remedy is the residual block, which learns a correction
+$\mathcal{F}(x)$ to its input and outputs $y = \mathcal{F}(x) + x$
+(Figure~\ref{fig:blocks}b). If the identity mapping is close to optimal, the block only needs to drive
+$\mathcal{F}$ towards zero, which is easy, and the shortcut gives gradients a direct path back to early
+layers. Batch normalization after every convolution, as in the original design \cite{he2016deep},
+further stabilizes training.
+ResNet34, the variant used here, has four stages of basic blocks ($3,4,6,3$ blocks with $64$--$512$
+channels) and about 21M parameters.
+
+\subsection{Densely connected networks}
+DenseNet \cite{pleiss2017memory} takes the idea of short paths further. Inside a dense block, layer
+$\ell$ receives the \emph{concatenation} of all preceding feature maps (Figure~\ref{fig:blocks}c):
+\[ x_\ell = H_\ell([x_0, x_1, \dots, x_{\ell-1}]). \] Each layer adds only a
+small number of new channels (the growth rate $k=32$ in DenseNet121). Later layers can reuse earlier
+features directly instead of re-learning them, so the network can be both deep and narrow. Bottleneck
+$1\times1$ convolutions and compressing transition layers keep the channel count under control. As a
+result, DenseNet121 has about 7M parameters, a third of ResNet34. The price is memory traffic: the
+concatenated inputs grow with depth, so each forward pass touches more activations than a residual
+network with a similar number of operations, and a straightforward implementation needs memory that
+grows quadratically with depth \cite{pleiss2017memory}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize,
+  box/.style={draw, rounded corners=1.5pt, minimum width=1.25cm, minimum height=0.42cm, align=center, fill=gray!8},
+  op/.style={draw, circle, inner sep=0.5pt, minimum size=0.36cm},
+  arr/.style={-{Stealth[length=1.6mm]}, thick},
+  node distance=0.32cm]
+  % (a) MLP
+  \node[box] (a0) {flatten 3072};
+  \node[box, below=of a0] (a1) {Linear 1024};
+  \node[box, below=of a1] (a2) {Dropout + LReLU};
+  \node[box, below=of a2] (a3) {$\times4$ \dots};
+  \node[box, below=of a3] (a4) {Linear $C$};
+  \foreach \i/\j in {a0/a1,a1/a2,a2/a3,a3/a4} \draw[arr] (\i) -- (\j);
+  \node[below=0.15cm of a4] {(a) FCN};
+  % (b) residual block
+  \node[box, right=1.0cm of a0] (b0) {$x$};
+  \node[box, below=of b0] (b1) {$3{\times}3$ conv, BN, ReLU};
+  \node[box, below=of b1] (b2) {$3{\times}3$ conv, BN};
+  \node[op, below=of b2] (b3) {$+$};
+  \node[box, below=of b3] (b4) {ReLU};
+  \draw[arr] (b0) -- (b1); \draw[arr] (b1) -- (b2); \draw[arr] (b2) -- (b3); \draw[arr] (b3) -- (b4);
+  \coordinate (sc) at ($(b1.east)+(0.22,0)$);
+  \draw[arr] (b0.east) -- (b0.east -| sc) -- (b3.east -| sc) node[midway, right, font=\tiny, rotate=90, anchor=north] {identity} -- (b3.east);
+  \node[below=0.15cm of b4] {(b) residual block};
+  % (c) dense block
+  \node[box, right=1.75cm of b0, minimum width=0.6cm] (c0) {$x_0$};
+  \node[box, below=of c0, minimum width=0.6cm] (c1) {$x_1$};
+  \node[box, below=of c1, minimum width=0.6cm] (c2) {$x_2$};
+  \node[box, below=of c2, minimum width=0.6cm] (c3) {$x_3$};
+  \node[box, below=of c3, minimum width=0.6cm] (c4) {$x_4$};
+  \foreach \i/\j in {c0/c1,c1/c2,c2/c3,c3/c4} \draw[arr] (\i) -- (\j);
+  \draw[arr, gray] (c0.east) to[out=0,in=0] (c2.east);
+  \draw[arr, gray] (c0.east) to[out=0,in=0, looseness=1.4] (c3.east);
+  \draw[arr, gray] (c0.east) to[out=0,in=0, looseness=1.6] (c4.east);
+  \draw[arr, gray] (c1.west) to[out=180,in=180] (c3.west);
+  \draw[arr, gray] (c1.west) to[out=180,in=180, looseness=1.4] (c4.west);
+  \draw[arr, gray] (c2.west) to[out=180,in=180] (c4.west);
+  \node[below=0.15cm of c4, align=center] {(c) dense block\\(concatenation)};
+\end{tikzpicture}
+\caption{Building blocks of the three architectures. (a) The FCN applies dense layers to the flattened
+image. (b) A ResNet basic block adds its input to the output of two convolutions. (c) In a dense
+block, each layer $x_\ell$ receives the concatenated outputs of all earlier layers (grey arrows).}
+\label{fig:blocks}
+\end{figure}
+
+\subsection{Regularization and optimization}
+All models are trained with stochastic gradient descent (SGD) with momentum, which accumulates a
+velocity vector to damp oscillations and speed up progress along consistent gradient directions
+\cite{geron2026hands}. Overfitting is limited in three complementary ways. Dropout randomly removes
+units during training so that the network cannot rely on fragile co-adaptations
+\cite{srivastava2014dropout}. Weight decay penalizes large weights. Data augmentation applies
+label-preserving transformations, such as flips, small rotations and colour changes, which effectively
+enlarges a small training set \cite{geron2026hands}.
+
+%% ====================================================================================
+\section{Related Work}
+\label{sec:related}
+
+Our related work consists of the ten papers listed in our project proposal, discussed here in the same
+order.
+
+\paragraph{Textbook and datasets.}
+Géron's textbook \cite{geron2026hands} served as our reference for the practical side of the project.
+It covers dense and convolutional networks, training problems such as unstable gradients,
+regularization techniques and the PyTorch workflow we followed. It also covers model evaluation with
+separate training, validation and test sets. Krizhevsky \cite{krizhevsky2009cifar} introduced
+CIFAR-10 and CIFAR-100 as labelled subsets of a much larger collection of tiny web images. The report
+describes how the images were collected and labelled, and it uses them to study how well generative
+models learn features from small, low-resolution images. The two datasets share the same image format
+but differ in label granularity, which makes them a natural pair for asking whether conclusions about
+architectures transfer from a coarse to a fine-grained task, the design behind RQ1.
+
+\paragraph{Test-set reuse.}
+Recht et al.\ \cite{recht2018cifar} collected a new test set for CIFAR-10 following the original
+collection process, and found that published models lose several points of accuracy on it. This shows
+that repeated model selection against the same test set produces optimistic estimates. Their result
+directly motivated our decision to separate validation from test data (Section~\ref{sec:repro}).
+
+\paragraph{Residual learning.}
+He et al.\ \cite{he2016deep} observed that adding layers to a plain network can increase
+\emph{training} error, and introduced residual blocks so that each block only has to learn a correction
+to the identity. They trained residual networks with more than 100 layers on CIFAR-10, using thin
+networks designed specifically for $32\times32$ inputs. In a follow-up \cite{he2016identity}, they
+analysed how signals propagate through the shortcuts. They showed that placing batch normalization and
+ReLU \emph{before} each convolution (pre-activation) keeps the shortcut path a pure identity, which makes
+very deep networks easier to optimize and to regularize. Together, these papers frame ResNet34's main
+benefit as reliable optimization, rather than as an architecture tailored to small images.
+
+\paragraph{Regularization.}
+Srivastava et al.\ \cite{srivastava2014dropout} introduced dropout and interpreted it as training an
+exponential number of thinned networks that share weights and are averaged at test time. They showed
+gains for both fully connected and convolutional networks, and noted that dropout makes training noisier
+and slower to converge. This is directly relevant to our results: the FCN applies dropout after every
+hidden layer, which helps explain why its training accuracy sits below its validation accuracy
+(Section~\ref{sec:results}). The CNNs use dropout only before the classifier.
+
+\paragraph{Software.}
+PyTorch \cite{paszke2019pytorch} combines an imperative, Python-first programming style with
+competitive performance. It provides the automatic differentiation, GPU back-ends and reference model
+implementations (\texttt{torchvision}) our experiments are built on.
+
+\paragraph{The memory cost of dense connectivity.}
+Pleiss et al.\ \cite{pleiss2017memory}, including the authors of DenseNet, examined the practical cost
+of dense connectivity. Because every layer concatenates all earlier feature maps and then normalizes
+them, a straightforward implementation allocates new memory for these intermediate results at every
+layer, so memory grows quadratically with depth. They showed that sharing memory buffers between layers
+and recomputing the cheap concatenation and normalization steps during the backward pass makes memory
+grow only linearly, at the cost of some extra computation. This explains a pattern in our results:
+DenseNet121 has the fewest parameters of the two CNNs but is the slowest to train per epoch. The
+\texttt{torchvision} DenseNet offers this memory-efficient mode as an option; we used the default,
+faster mode.
+
+\paragraph{Do image classifiers need convolutions?}
+Urban et al.\ \cite{urban2017deep} asked whether a shallow or non-convolutional network can match a deep
+CNN on CIFAR-10 when trained to mimic the CNN's outputs through knowledge distillation. Even with this
+help, students without convolutional layers remained far behind convolutional students, and several
+convolutional layers were needed to approach the teacher's accuracy. Their result predicts that our
+plain FCN, trained from scratch without a teacher, should fall well short of both CNNs;
+Section~\ref{sec:results} quantifies how far.
+
+\paragraph{Variance in benchmarks.}
+Bouthillier et al.\ \cite{bouthillier2021accounting} measured how much the result of a machine-learning
+benchmark changes with sources of randomness that are usually fixed: the data split, weight
+initialization, data order, augmentation and hyperparameter choice. They found that this variance is
+often as large as the differences reported between methods, so a comparison based on a single run can
+easily rank two methods the wrong way round. They recommend randomizing as many of these sources as
+possible over several runs. This is why we treat the small ResNet34--DenseNet121 gap in our
+single-seed results as suggestive rather than conclusive (Section~\ref{sec:discussion}), and why
+repeated seeds are our first item of future work.
+
+%% ====================================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{Datasets and splits}
+CIFAR-10 and CIFAR-100 \cite{krizhevsky2009cifar} each contain 60{,}000 colour images of
+$32\times32$ pixels. CIFAR-10 has 10 classes with 6{,}000 images each (Figure~\ref{fig:samples}).
+CIFAR-100 has 100 classes, grouped into 20 superclasses, with only 600 images per class, so each class
+has ten times fewer training examples. We use the official 50{,}000 training images for training. The
+official 10{,}000-image test set is split once, with a fixed random seed (42), into a
+\textbf{validation} half used for learning-rate scheduling and checkpoint selection, and a
+\textbf{test} half of 5{,}000 images that is evaluated exactly once, with the checkpoint chosen on
+validation.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/cifar10_samples.pdf}
+  \caption{Two training images from each CIFAR-10 class (raw $32\times32$ pixels). The low resolution
+  and the visual similarity of classes such as cat/dog and car/truck make the task harder than it
+  first appears.}
+  \label{fig:samples}
+\end{figure}
+
+\subsection{Pre-processing and augmentation}
+Images are normalized per channel with the training-set mean and standard deviation. During training
+we apply random horizontal flips, random rotations of up to $\pm10^\circ$, a random affine transform
+with shear up to $10^\circ$ and scaling in $[0.8, 1.2]$, and colour jitter of brightness, contrast and
+saturation ($\pm20\%$). Validation and test images are only normalized.
+
+\subsection{Models}
+\textbf{FCN.} Four hidden layers of 1{,}024 units, each followed by dropout ($p=0.3$) and a leaky ReLU,
+and a linear output layer (\TenFcnParams M parameters for CIFAR-10).
+\textbf{ResNet34} and \textbf{DenseNet121} are the standard \texttt{torchvision} implementations,
+trained from random initialization. Their final linear classifier is replaced by dropout ($p=0.3$)
+followed by a linear layer with 10 or 100 outputs (\TenResParams M and \TenDenseParams M parameters).
+We deliberately keep the ImageNet-style input stem of both networks (a $7\times7$ stride-2
+convolution followed by stride-2 max pooling) to match our original study. The consequences of this
+choice are discussed in Section~\ref{sec:stem}.
+
+\subsection{Training protocol}
+Table~\ref{tab:hparams} lists the hyperparameters. The CNNs share one configuration. The FCN uses a
+higher momentum, no weight decay and a constant learning rate, the setting that trained it most
+reliably in our preliminary runs. For the CNNs, \texttt{ReduceLROnPlateau} multiplies the learning
+rate by $0.03$ whenever the validation loss has not improved for two epochs. All runs last 50 epochs,
+use cross-entropy loss and a fixed seed, and keep the checkpoint with the highest validation accuracy.
+
+\begin{table}[t]
+  \caption{Training hyperparameters (identical across datasets).}
+  \label{tab:hparams}
+  \small
+  \begin{tabular}{lcc}
+    \toprule
+    & FCN & ResNet34, DenseNet121 \\
+    \midrule
+    Optimizer & SGD & SGD \\
+    Initial learning rate & 0.01 & 0.01 \\
+    Momentum & 0.99 & 0.9 \\
+    Weight decay & 0 & 0.01 \\
+    LR schedule & constant & plateau ($\times0.03$, pat.\ 2) \\
+    Dropout ($p$) & 0.3, hidden layers & 0.3, classifier \\
+    Batch size / epochs & 256 / 50 & 256 / 50 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Metrics and implementation}
+We report top-1 accuracy and cross-entropy loss on the held-out test split, the best validation
+accuracy, the final training accuracy and the per-epoch learning curves. To measure cost, we report the
+number of trainable parameters, the mean wall-clock time per epoch (training plus validation) and the
+total training time. The code is written in PyTorch \cite{paszke2019pytorch} and is available in our
+repository\footnote{\url{https://github.com/thanhdatle-otu/otu-f26-machine-learning}}: the models are
+in \texttt{src/cifar\_bench/models.py}, the training loop in \texttt{src/cifar\_bench/engine.py} and
+the hyperparameters of Table~\ref{tab:hparams} in \texttt{configs/}. All six runs used the
+same machine, an Apple M4 Pro laptop with 24\,GB of unified memory, using PyTorch's Metal (MPS) backend.
+Absolute times are therefore specific to this hardware, but the ratios between models are meaningful.
+
+%% ====================================================================================
+\section{Results}
+\label{sec:results}
+
+\begin{table*}[t]
+  \caption{Main results (50 epochs, single run, seed 42). Train acc.\ is measured on augmented batches
+  with dropout active during the final epoch. Val.\ acc.\ is the best epoch, whose checkpoint is then
+  evaluated once on the 5{,}000-image test split. Best test accuracy per dataset in bold.}
+  \label{tab:results}
+  \begin{tabular}{llrrrrrrr}
+    \toprule
+    Dataset & Model & Params (M) & Train acc.\ (\%) & Val.\ acc.\ (\%) & Test acc.\ (\%) & Test loss & s / epoch & Total (min) \\
+    \midrule
+    \inputrows{generated/results_table.tex}
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\subsection{Accuracy (RQ1)}
+Table~\ref{tab:results} summarizes the six runs. On \textbf{CIFAR-10}, DenseNet121 reaches
+\TenDenseTestAcc\% test accuracy, ResNet34 \TenResTestAcc\% and the FCN \TenFcnTestAcc\%. The two CNNs
+are separated by 2.5 points, whereas the FCN trails ResNet34 by 29.0 points. On \textbf{CIFAR-100},
+the ordering is the same: DenseNet121 reaches \HundredDenseTestAcc\%, ResNet34 \HundredResTestAcc\%
+and the FCN only \HundredFcnTestAcc\%. The gap between the CNNs grows to 3.5 points and the gap to
+the FCN to 35.2 points. Moving from 10 to 100 classes costs the CNNs 27--28 points and the FCN 34
+points. The FCN result is still about twenty times better than chance (1\%), but it is clearly
+insufficient for practical use.
+
+The validation and test accuracies agree to within 1.4 points for every model, and to within one
+point for all CNN runs. This is expected, because the two halves come from the same distribution, and
+it shows that selecting the checkpoint on validation data did not overfit that split noticeably. Test
+loss follows the same ranking as test accuracy.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/val_accuracy.pdf}
+  \caption{Validation accuracy per epoch. Triangles mark epochs at which \texttt{ReduceLROnPlateau}
+  lowered the learning rate (CNNs only; the FCN uses a constant rate). Labels give the final-epoch
+  value.}
+  \label{fig:valacc}
+\end{figure*}
+
+\subsection{Learning dynamics (RQ2)}
+Figure~\ref{fig:valacc} shows validation accuracy over training. Both CNNs follow the same pattern: a
+noisy climb during the first 15--20 epochs at the initial learning rate, a sharp jump of about nine
+points immediately after the first learning-rate reduction, and then a plateau. On CIFAR-10, the first
+reduction happens around epochs 18--19. On CIFAR-100, it comes later (epoch 24), because the
+validation loss keeps improving slowly for longer when there are more classes to separate. Where a
+second reduction occurs, to $9\times10^{-6}$, it has no visible effect; by then the learning rate is
+too small to move the weights. This suggests that a schedule with a larger final learning rate, or
+more epochs before the first drop, could still improve both CNNs. Three of the four CNN runs reach
+their best validation accuracy in the last three epochs (the exception is ResNet34 on CIFAR-10, which
+peaks at epoch \TenResBestEpoch), so 50 epochs is not a fully converged budget. The CNNs pass the
+FCN's \emph{final} accuracy within their first four epochs. The FCN improves steadily but slowly and
+never shows the step change, because its learning rate never changes.
+
+Figure~\ref{fig:loss} contrasts training and validation loss. For the CNNs on CIFAR-10, the two curves
+stay close and the final generalization gap in accuracy is small (\TenDenseGap\ points for
+DenseNet121, \TenResGap\ for ResNet34). The strong augmentation and weight decay therefore keep
+overfitting in check within this budget. On CIFAR-100, the gap is larger (\HundredDenseGap\ and
+\HundredResGap\ points), consistent with each class having only 500 training images. The FCN shows the
+opposite pattern: its training accuracy is \emph{below} its validation accuracy (gaps of
+$\TenFcnGap$ and $\HundredFcnGap$ points on CIFAR-10 and CIFAR-100). This happens because the training accuracy is measured with dropout
+active on every hidden layer and on augmented images, while validation uses the full network on clean
+images. The FCN is therefore \emph{underfitting}: it lacks the inductive bias to fit even the training
+data, and adding capacity through more units would mostly add parameters to its already large first
+layer.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/loss_curves.pdf}
+  \caption{Training (solid) and validation (dashed) loss per epoch for every model and dataset. Each
+  model keeps the same colour throughout the paper.}
+  \label{fig:loss}
+\end{figure*}
+
+\subsection{Where the models fail}
+Figure~\ref{fig:perclass} breaks CIFAR-10 test accuracy down by class. All three models find ship and
+car easiest and cat hardest. Cat is the worst class for every model (26\% for the FCN, 66\% for
+ResNet34 and 69\% for DenseNet121), followed by dog and bird for the CNNs. The two CNNs have almost
+identical per-class profiles, and DenseNet121 is better or equal on every class. The confusion matrix of
+DenseNet121 (Figure~\ref{fig:confusion}) shows that its most frequent errors are \TopConfA,
+\TopConfB\ and \TopConfC. Cat and dog account for the two largest error cells, in both directions:
+these classes are semantically close and look alike at $32\times32$ pixels. The FCN's profile is
+\emph{more} uneven than the CNNs': its accuracy spans 49 points across classes (26--75\%), against 26
+points for DenseNet121. It keeps most of its accuracy on ship and car, and loses most on cat and
+bird. Our hypothesis, which we have not tested directly, is that ships and cars are often
+distinguishable from global colour and layout (water or sky backgrounds, road scenes). Animals at
+varying poses and positions need the local shape features that only convolution provides cheaply.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/perclass_cifar10.pdf}
+  \caption{CIFAR-10 test accuracy (\%) per class and model. Darker cells mean higher accuracy.}
+  \label{fig:perclass}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\columnwidth]{figures/confusion_densenet_cifar10.pdf}
+  \caption{Row-normalized confusion matrix (\%) of DenseNet121 on the CIFAR-10 test split. Entries
+  below 1\% are omitted.}
+  \label{fig:confusion}
+\end{figure}
+
+\subsection{Computational cost (RQ3)}
+Figure~\ref{fig:efficiency} plots test accuracy against total training time. DenseNet121 is the most
+accurate model and also the slowest: \TenDenseEpochTime\,s per epoch, versus \TenResEpochTime\,s for
+ResNet34 and \TenFcnEpochTime\,s for the FCN on CIFAR-10. It achieves this with
+\TenDenseParams M parameters, against \TenResParams M for ResNet34, so it is about three times more
+parameter-efficient but about 1.6 times slower to train. This apparent contradiction comes from dense
+connectivity: concatenating feature maps keeps the weights small but makes every layer read many
+input channels, which costs memory bandwidth. Parameter count is therefore a poor proxy for training
+cost. The FCN is fast per epoch, but
+no amount of extra training would make it competitive. Its CIFAR-10 accuracy after 50 epochs is
+reached by both CNNs within their first few epochs, so the CNNs dominate it in time-to-accuracy as well
+as in final accuracy.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/efficiency.pdf}
+  \caption{Test accuracy against total training time (50 epochs). Marker shape and colour identify the model;
+  filled markers are CIFAR-10 and hollow markers CIFAR-100. Exact values are in Table~\ref{tab:results}.}
+  \label{fig:efficiency}
+\end{figure}
+
+%% ====================================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Why the FCN fails}
+The results confirm the prediction drawn from the related work
+\cite{urban2017deep}: without convolution, a network trained from scratch on
+CIFAR-sized data cannot recover the structure that a CNN gets for free. An FCN with the same
+parameter budget as DenseNet121 spends half of it on a first layer that must learn, separately for
+every position, detectors a CNN shares across the image. Two kinds of evidence point the same way.
+The learning curves show underfitting rather than overfitting, and the per-class accuracies show the
+FCN relying on coarse colour cues. In our view, the FCN's value in this study is that of a
+\emph{baseline}: it quantifies how much of the CNNs' accuracy comes from the convolutional prior
+itself, and the answer is the majority of it.
+
+\subsection{ResNet34 versus DenseNet121}
+DenseNet121 beats ResNet34 on both datasets, and the margin is larger on CIFAR-100
+(3.5 points vs.\ 2.5 on CIFAR-10). This fits the feature-reuse argument for dense
+connectivity \cite{pleiss2017memory}: when classes are many and examples per class are few, a model that can
+combine low-level and high-level features without re-learning them should generalize better. However,
+the difference is a few points, small compared with the gap to the FCN, and it comes from a single
+seed. We have not measured seed-to-seed variation (Section~\ref{sec:future}),
+so the ranking between the two CNNs is suggestive rather than conclusive
+\cite{bouthillier2021accounting}. ResNet34 trains faster per epoch and might close
+part of the gap under a better-tuned schedule. The original residual-network paper reached strong
+CIFAR-10 results with much thinner networks designed for $32\times32$ inputs \cite{he2016deep}, which
+also suggests that ResNet34's 21M parameters are not used efficiently at this input resolution.
+
+\subsection{The cost of an ImageNet stem on $32\times32$ images}
+\label{sec:stem}
+Both \texttt{torchvision} CNNs were designed for $224\times224$ ImageNet images. Their stem, a stride-2
+convolution followed by stride-2 max pooling, reduces a $32\times32$ CIFAR image to $8\times8$ before
+the first residual or dense block. The remaining three downsampling stages then shrink it to
+$1\times1$. Most of the network therefore operates on very small feature maps, and fine spatial detail
+is discarded almost immediately. This is the most likely reason our accuracies sit well below the
+figures reported for CIFAR-specific variants of the same architectures \cite{he2016deep},
+which use a $3\times3$ stride-1 stem and keep the full resolution in the first stage.
+
+\paragraph{Stem ablation.}
+To test this explanation directly, our code base includes a CIFAR-style stem as an option
+(\texttt{-{}-cifar-stem} in \texttt{src/\allowbreak cifar\_bench/\allowbreak train.py}). It replaces the $7\times7$ stride-2
+stem convolution with a $3\times3$ stride-1 convolution with the same number of output channels and
+removes the stem's max-pooling layer. Nothing else changes: the blocks, the classifier head, the
+training recipe of Table~\ref{tab:hparams}, the data split and the seed are identical to the main
+runs. The change removes $7{,}680$ stem weights (about 0.04\% of ResNet34 and 0.1\% of DenseNet121),
+so any difference in accuracy comes from the spatial resolution the network works at, not from its
+size. The first stage now operates on $32\times32$ instead of $8\times8$ feature maps and the final
+stage on $4\times4$ instead of $1\times1$, which multiplies the convolutional work in every stage by
+16. Table~\ref{tab:stem} compares the two stems on both datasets.
+
+The first completed pair already shows a large effect. On CIFAR-10, ResNet34 with the $3\times3$ stem
+reaches \StemTenResTestAcc\% test accuracy, against \TenResTestAcc\% with the ImageNet stem: a change of
+\StemTenResDelta{} points from a change that removes parameters rather than adding them. The model also
+fits the training data more closely (\StemTenResTrainAcc\% training accuracy in the final epoch,
+against \TenResTrainAcc\%), and its best validation epoch moves to epoch \StemTenResBestEpoch{}, so it
+was still improving close to the end of the 50-epoch budget. The price is computation: each epoch takes
+\StemTenResEpochTime{}~s instead of \TenResEpochTime{}~s, \StemTenResSlowdown{} times longer, and the full
+run takes \StemTenResTimeMin{} instead of \TenResTimeMin{} minutes. The accuracy gain is therefore bought
+with exactly the extra spatial resolution that the ImageNet stem throws away.
+
+\begin{table*}[t]
+  \caption{Input-stem ablation (50 epochs, seed 42). Test accuracy with the ImageNet stem (main runs,
+  Table~\ref{tab:results}) and with the $3\times3$ CIFAR stem, and the change $\Delta$ in percentage
+  points. Execution time is the mean time per epoch, the total training time for 50 epochs (both
+  include validation after every epoch, and exclude any time the laptop was asleep), and how many times
+  longer the $3\times3$-stem run took. All runs used the same laptop GPU (Apple MPS).%
+  \ifnum\StemPendingCount>0{} Runs marked \textit{pending} had not finished when this draft was built
+  (\StemPendingList).\fi}
+  \label{tab:stem}
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{llrrrrrrrr}
+    \toprule
+    & & \multicolumn{3}{c}{Test accuracy (\%)} & \multicolumn{2}{c}{Time per epoch (s)} &
+      \multicolumn{3}{c}{Total training time (min)} \\
+    \cmidrule(lr){3-5}\cmidrule(lr){6-7}\cmidrule(lr){8-10}
+    Dataset & Model & ImageNet stem & $3\times3$ stem & $\Delta$ & ImageNet stem & $3\times3$ stem &
+      ImageNet stem & $3\times3$ stem & Ratio \\
+    \midrule
+    \inputrows{generated/stem_table.tex}
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\subsection{Reproducibility lessons}
+\label{sec:repro}
+This project started as an exploratory notebook. Turning it into a tested code base exposed several
+problems that would have affected the conclusions:
+\begin{itemize}
+  \item \textbf{Model selection on the test set.} The notebook monitored the test set every epoch and
+        never used its validation split. The learning-rate schedule and our reading of the curves were
+        therefore tuned on test data, the optimistic bias Recht et al.\ \cite{recht2018cifar} warn about.
+        We now select on a separate validation half and evaluate the test half once.
+  \item \textbf{Divergent FCN training.} The notebook's CIFAR-10 FCN used a learning rate of 0.1 with
+        momentum 0.99. Its loss became \texttt{NaN} in the first epoch, so the FCN result in the notebook
+        did not come from that run. With momentum $\beta=0.99$, the velocity can grow to $1/(1-\beta)=100$
+        times a single gradient step, which makes deep fully connected stacks especially prone to
+        exploding gradients \cite{geron2026hands}. We use 0.01 and stop a run automatically if the
+        loss stops being finite.
+  \item \textbf{Broken data split and copy-paste errors.} The notebook's data-loading function referred to
+        variables that did not exist, and its CIFAR-100 timing chart plotted CIFAR-10 timings. Generating
+        every table and figure from saved run logs with one script removes this class of error.
+\end{itemize}
+
+\subsection{Threats to validity}
+Every configuration was trained once with one seed, so differences of less than about one point
+should not be over-interpreted. The hyperparameters were shared rather than tuned per model, which
+favours robustness over peak accuracy and may disadvantage some models more than others. The
+validation and test sets are two halves of the official test set, so they share its distribution but
+are smaller than the full set, which widens confidence intervals: at 5{,}000 images, a 95\% binomial
+interval around 85\% accuracy is about $\pm1$ point. Timings come from one laptop GPU and include
+data loading. Training accuracy is measured under dropout and augmentation, so it understates the
+model's fit to the clean training data.
+
+%% ====================================================================================
+\section{Limitations and Future Work}
+\label{sec:future}
+The main limitation of this study is that every configuration was trained only once, with a single
+seed. Our proposal planned three seeds per configuration, but each 50-epoch run takes between 2.5 and
+70 minutes on our hardware, and the time available for the project did not allow repeating all of them.
+Without repeated runs we cannot attach a standard deviation to any result or test whether
+DenseNet121's lead over ResNet34 is statistically significant, and variance across runs can be as large
+as the differences between methods \cite{bouthillier2021accounting}. Our first item of future work is
+therefore to repeat every configuration with three seeds (the code already accepts a \texttt{-{}-seed}
+option) and to report the mean and standard deviation of each metric.
+
+The stem ablation of Section~\ref{sec:stem} isolates one protocol choice. Beyond the repeated seeds, we
+also plan to (i) use a cosine or step learning-rate schedule with a longer budget, since
+most CNN runs peaked in their final epochs; (ii) include a wider but shallower residual network to
+separate the effects of depth and width; (iii) measure inference latency and peak GPU memory in
+addition to training time, as planned in our proposal; (iv) report top-5 accuracy on CIFAR-100; and
+(v) test whether knowledge distillation from DenseNet121 can narrow the FCN gap, following the setup
+of Urban et al.\ \cite{urban2017deep}.
+
+Our evaluation also relies almost entirely on accuracy, and on the validation accuracy for model
+selection. Accuracy is a single summary number: it says how often a model is right, but not which
+classes it gets wrong or whether its errors are spread evenly. In future work we will therefore
+evaluate every model with per-class and macro-averaged \emph{precision}, \emph{recall} and
+\emph{F1-score}, computed from the confusion matrix of the test split. Precision shows how many of the
+images assigned to a class truly belong to it, recall shows how many images of that class the model
+finds, and F1 balances the two. On CIFAR-100, where each class has only about 50 images in our test split, the
+macro-averaged F1-score also exposes classes that a model almost never predicts, which an overall
+accuracy can hide. Reporting these metrics alongside accuracy will give a fuller picture of how the
+three architectures differ.
+\todo{Group: add further ideas and expand each section to reach the 12-page requirement.}
+
+%% ====================================================================================
+\section{Conclusion}
+Under a single shared training protocol, the architecture family matters far more than any detail of
+modern CNN design. Discarding spatial structure, as the fully connected network does, costs tens of
+accuracy points that no reasonable amount of training recovers. Between the two CNNs, dense
+connectivity gives DenseNet121 a consistent accuracy advantage over ResNet34 with a third of the
+parameters, but at a higher training cost per epoch, so the better choice depends on whether memory
+or time is the binding constraint. Finally, the gap between our results and published CIFAR numbers points to protocol choices, such
+as the ImageNet input stem and the learning-rate schedule; the stem ablation in Table~\ref{tab:stem}
+tests the first of these directly.
+This reinforces our main methodological point: architecture comparisons are only meaningful when the
+training protocol is controlled and the test set is kept separate from model selection.
+
+\appendix
+\section{Reproducing the Results}
+All code is in the project repository at
+\url{https://github.com/thanhdatle-otu/otu-f26-machine-learning}. After cloning it and installing the
+package (\texttt{pip install -e .}),
+\texttt{scripts/run\_all.sh} trains the six configurations and
+\texttt{report/scripts/make\_figures.py} regenerates every figure, table and number in this report
+from the saved run logs.
+
+\bibliographystyle{ACM-Reference-Format-unsorted}
+\bibliography{references}
+
+\end{document}

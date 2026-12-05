@@ -53,7 +53,8 @@ def main(argv=None) -> None:
     summary = pd.DataFrame(metrics.values()).set_index("model")
     summary.insert(0, "name", [DISPLAY_NAMES.get(m, m) for m in summary.index])
     summary.to_csv(dataset_dir / "summary.csv")
-    with pd.option_context("display.float_format", "{:.2f}".format, "display.width", 140):
+    with pd.option_context("display.float_format", "{:.2f}".format, "display.width", 200,
+                           "display.max_columns", None):
         print(summary[["name", "parameters", "epochs_run", "best_val_acc", "test_acc",
                        "test_loss", "training_time_s"]])
     print(f"Wrote comparison.png, training_time.png, summary.csv to {dataset_dir}")
